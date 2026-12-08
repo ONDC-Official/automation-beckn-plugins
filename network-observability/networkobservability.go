@@ -53,6 +53,9 @@ type Config struct {
 	GRPCBearerToken string
 	DropOnQueueFull bool
 	RemapTemplate   any
+	// LogResponseBody logs every response body (up to LogBodyMaxBytes) at info level.
+	LogResponseBody bool
+	LogBodyMaxBytes int
 }
 
 // FileConfig is the YAML configuration schema.
@@ -72,6 +75,8 @@ type FileConfig struct {
 	MaxBodyBytes    *int64            `yaml:"max_body_bytes"`
 	Remap           any               `yaml:"remap"`
 	DropOnQueueFull *bool             `yaml:"drop_on_queue_full"`
+	LogResponseBody *bool             `yaml:"log_response_body"`
+	LogBodyMaxBytes *int              `yaml:"log_body_max_bytes"`
 	AuditHeaders    map[string]string `yaml:"audit_headers"`
 	BearerToken     string            `yaml:"audit_bearer_token"`
 	GRPCHeaders     map[string]string `yaml:"grpc_headers"`
@@ -180,7 +185,10 @@ func newMiddlewareFromConfig(ctx context.Context, parsed Config) (func(http.Hand
 			responseBody, resParseErr := parseJSONObjectLenient(resBodyBytes)
 			if len(resBodyBytes) > 0 && resParseErr != nil {
 				log.Warnf(r.Context(), "network-observability: response body (%d bytes decoded from %d, content-encoding=%q, truncated=%v) is not a JSON object: %v; recording it as empty. body preview: %q",
-					len(resBodyBytes), rawResLen, crw.Header().Get("Content-Encoding"), resTruncated, resParseErr, bodyPreview(resBodyBytes))
+					len(resBodyBytes), rawResLen, crw.Header().Get("Content-Encoding"), resTruncated, resParseErr, bodyPreview(resBodyBytes, parsed.LogBodyMaxBytes))
+			} else if parsed.LogResponseBody {
+				log.Infof(r.Context(), "network-observability: response for %s %s: status=%d, %d bytes (content-encoding=%q, truncated=%v): %s",
+					r.Method, r.URL.Path, crw.StatusCode(), len(resBodyBytes), crw.Header().Get("Content-Encoding"), resTruncated, bodyForLog(resBodyBytes, parsed.LogBodyMaxBytes))
 			}
 			headersFirst, headersAll := headerMaps(r.Header)
 			cookies := cookieMap(r)
@@ -305,6 +313,14 @@ func parseConfigFile(configPath string) (Config, error) {
 	if fileCfg.DropOnQueueFull != nil {
 		dropOnQueueFull = *fileCfg.DropOnQueueFull
 	}
+	logResponseBody := true
+	if fileCfg.LogResponseBody != nil {
+		logResponseBody = *fileCfg.LogResponseBody
+	}
+	logBodyMaxBytes := defaultLogBodyMaxBytes
+	if fileCfg.LogBodyMaxBytes != nil && *fileCfg.LogBodyMaxBytes > 0 {
+		logBodyMaxBytes = *fileCfg.LogBodyMaxBytes
+	}
 
 	grpcInsecure := false
 	if fileCfg.GRPCInsecure != nil {
@@ -325,6 +341,8 @@ func parseConfigFile(configPath string) (Config, error) {
 		WorkerCount:     workerCount,
 		MaxBodyBytes:    maxBodyBytes,
 		DropOnQueueFull: dropOnQueueFull,
+		LogResponseBody: logResponseBody,
+		LogBodyMaxBytes: logBodyMaxBytes,
 		AuditHeaders:    fileCfg.AuditHeaders,
 		BearerToken:     strings.TrimSpace(fileCfg.BearerToken),
 		GRPCHeaders:     fileCfg.GRPCHeaders,
@@ -440,12 +458,30 @@ func parseJSONObjectLenient(b []byte) (map[string]any, error) {
 	return m, nil
 }
 
-func bodyPreview(b []byte) string {
-	const max = 200
+const defaultLogBodyMaxBytes = 2000
+
+func bodyPreview(b []byte, max int) string {
+	if max <= 0 {
+		max = defaultLogBodyMaxBytes
+	}
 	if len(b) <= max {
 		return string(b)
 	}
 	return string(b[:max]) + "..."
+}
+
+// bodyForLog renders a body on one log line. Valid JSON is compacted in place, which
+// keeps the sender's key order (re-marshalling a map would sort the keys, hiding how
+// the NP actually built its reply); anything else is logged as-is.
+func bodyForLog(b []byte, max int) string {
+	if len(b) == 0 {
+		return "(empty)"
+	}
+	var compact bytes.Buffer
+	if err := json.Compact(&compact, bytes.TrimPrefix(bytes.TrimSpace(b), utf8BOM)); err == nil {
+		b = compact.Bytes()
+	}
+	return bodyPreview(b, max)
 }
 
 // decodeBody decompresses b according to its Content-Encoding so the audit event

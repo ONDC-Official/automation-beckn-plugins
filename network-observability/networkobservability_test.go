@@ -96,6 +96,43 @@ func TestParseConfigDefaults(t *testing.T) {
 	if !cfg.DropOnQueueFull {
 		t.Fatalf("expected drop_on_queue_full default true")
 	}
+	if !cfg.LogResponseBody {
+		t.Fatalf("expected log_response_body default true")
+	}
+	if cfg.LogBodyMaxBytes != 2000 {
+		t.Fatalf("expected log_body_max_bytes 2000, got %d", cfg.LogBodyMaxBytes)
+	}
+}
+
+func TestParseConfigResponseLogging(t *testing.T) {
+	path := writeTempYAML(t, "audit_url: http://example.com\nlog_response_body: false\nlog_body_max_bytes: 500\n")
+	cfg, err := parseConfigFile(path)
+	if err != nil {
+		t.Fatalf("expected no error, got %v", err)
+	}
+	if cfg.LogResponseBody {
+		t.Fatalf("expected log_response_body false")
+	}
+	if cfg.LogBodyMaxBytes != 500 {
+		t.Fatalf("expected log_body_max_bytes 500, got %d", cfg.LogBodyMaxBytes)
+	}
+}
+
+func TestBodyForLog(t *testing.T) {
+	// The NP's own key order must survive (it showed how their search reply was built).
+	in := []byte("\xEF\xBB\xBF{\n  \"domain\": \"ONDC:RET12\",\n  \"action\": \"search\"\n}\n")
+	if got, want := bodyForLog(in, 2000), `{"domain":"ONDC:RET12","action":"search"}`; got != want {
+		t.Fatalf("got %s, want %s", got, want)
+	}
+	if got := bodyForLog(nil, 2000); got != "(empty)" {
+		t.Fatalf("empty body: got %q", got)
+	}
+	if got, want := bodyForLog([]byte("not json"), 2000), "not json"; got != want {
+		t.Fatalf("non-JSON: got %q, want %q", got, want)
+	}
+	if got, want := bodyForLog([]byte(`{"a":"0123456789"}`), 5), `{"a":...`; got != want {
+		t.Fatalf("cap: got %q, want %q", got, want)
+	}
 }
 
 func TestParseConfigInvalidMethod(t *testing.T) {
