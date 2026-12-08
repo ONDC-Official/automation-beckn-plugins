@@ -90,8 +90,8 @@ func TestParseConfigDefaults(t *testing.T) {
 	if cfg.WorkerCount != 2 {
 		t.Fatalf("expected worker_count 2, got %d", cfg.WorkerCount)
 	}
-	if cfg.MaxBodyBytes != 1024*1024 {
-		t.Fatalf("expected max_body_bytes 1048576, got %d", cfg.MaxBodyBytes)
+	if cfg.MaxBodyBytes != 10*1024*1024 {
+		t.Fatalf("expected max_body_bytes 10485760, got %d", cfg.MaxBodyBytes)
 	}
 	if !cfg.DropOnQueueFull {
 		t.Fatalf("expected drop_on_queue_full default true")
