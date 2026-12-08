@@ -172,6 +172,14 @@ func newMiddlewareFromConfig(ctx context.Context, parsed Config) (func(http.Hand
 			// this writer verbatim, Content-Encoding and all: ReverseProxy forwards the
 			// caller's Accept-Encoding, which switches off the transport's transparent
 			// decompression. Decode before parsing, or a compressed reply is recorded as {}.
+			if len(resBodyBytes) > 0 {
+				n := len(resBodyBytes)
+				if n > 4 {
+					n = 4
+				}
+				log.Infof(r.Context(), "network-observability DEBUG: pre-decode response len=%d truncated=%v first-bytes=%x content-encoding=%q",
+					len(resBodyBytes), resTruncated, resBodyBytes[:n], crw.Header().Get("Content-Encoding"))
+			}
 			reqBodyBytes = decodeBody(r.Context(), reqBodyBytes, r.Header.Get("Content-Encoding"), false)
 			resBodyBytes = decodeBody(r.Context(), resBodyBytes, crw.Header().Get("Content-Encoding"), resTruncated)
 
@@ -293,7 +301,7 @@ func parseConfigFile(configPath string) (Config, error) {
 	if fileCfg.WorkerCount != nil && *fileCfg.WorkerCount > 0 {
 		workerCount = *fileCfg.WorkerCount
 	}
-	maxBodyBytes := int64(1024 * 1024)
+	maxBodyBytes := int64(10 * 1024 * 1024)
 	if fileCfg.MaxBodyBytes != nil {
 		maxBodyBytes = *fileCfg.MaxBodyBytes
 		if maxBodyBytes < 0 {
@@ -453,7 +461,16 @@ func decodeBody(ctx context.Context, b []byte, contentEncoding string, truncated
 
 	// A truncated stream always errors out, but whatever decoded before the cut is still
 	// worth recording; only fall back to the raw bytes when nothing came out.
-	if err != nil && !(truncated && len(out) > 0) {
+	if err != nil {
+		if truncated && len(out) > 0 {
+			// This case was previously silent: the partial output below can look like a
+			// complete, well-formed body (right size, valid-looking bytes) while actually
+			// being cut short mid-stream, which made a truncation bug indistinguishable
+			// from a genuinely malformed upstream response in the logs.
+			log.Warnf(ctx, "network-observability: %s body was truncated by max_body_bytes before decoding finished (%d bytes decoded, decode error: %v); recording the partial body — raise max_body_bytes if this body should not have been cut",
+				encoding, len(out), err)
+			return out
+		}
 		log.Warnf(ctx, "network-observability: failed to decode %s body: %v; recording body as-is", encoding, err)
 		return b
 	}
