@@ -172,22 +172,15 @@ func newMiddlewareFromConfig(ctx context.Context, parsed Config) (func(http.Hand
 			// this writer verbatim, Content-Encoding and all: ReverseProxy forwards the
 			// caller's Accept-Encoding, which switches off the transport's transparent
 			// decompression. Decode before parsing, or a compressed reply is recorded as {}.
-			if len(resBodyBytes) > 0 {
-				n := len(resBodyBytes)
-				if n > 4 {
-					n = 4
-				}
-				log.Infof(r.Context(), "network-observability DEBUG: pre-decode response len=%d truncated=%v first-bytes=%x content-encoding=%q",
-					len(resBodyBytes), resTruncated, resBodyBytes[:n], crw.Header().Get("Content-Encoding"))
-			}
+			rawResLen := len(resBodyBytes)
 			reqBodyBytes = decodeBody(r.Context(), reqBodyBytes, r.Header.Get("Content-Encoding"), false)
 			resBodyBytes = decodeBody(r.Context(), resBodyBytes, crw.Header().Get("Content-Encoding"), resTruncated)
 
 			requestBody := parseJSONObjectOrEmpty(reqBodyBytes)
-			responseBody := parseJSONObjectOrEmpty(resBodyBytes)
-			if len(resBodyBytes) > 0 && len(responseBody) == 0 {
-				log.Warnf(r.Context(), "network-observability: response body (%d bytes, content-encoding=%q) is not a JSON object; recording it as empty",
-					len(resBodyBytes), crw.Header().Get("Content-Encoding"))
+			responseBody, resParseErr := parseJSONObjectLenient(resBodyBytes)
+			if len(resBodyBytes) > 0 && resParseErr != nil {
+				log.Warnf(r.Context(), "network-observability: response body (%d bytes decoded from %d, content-encoding=%q, truncated=%v) is not a JSON object: %v; recording it as empty. body preview: %q",
+					len(resBodyBytes), rawResLen, crw.Header().Get("Content-Encoding"), resTruncated, resParseErr, bodyPreview(resBodyBytes))
 			}
 			headersFirst, headersAll := headerMaps(r.Header)
 			cookies := cookieMap(r)
@@ -418,6 +411,41 @@ func (w *captureResponseWriter) Push(target string, opts *http.PushOptions) erro
 
 func parseJSONObjectOrEmpty(b []byte) map[string]any {
 	return httprequestremap.ParseJSONObjectOrEmpty(b)
+}
+
+var utf8BOM = []byte{0xEF, 0xBB, 0xBF}
+
+// parseJSONObjectLenient parses an NP response body into a JSON object, tolerating two
+// quirks real NPs send that are otherwise recorded as {}: a leading UTF-8 BOM (which
+// encoding/json rejects), and an object double-encoded as a JSON string. Anything else
+// is returned as an error so the caller can log why the body was dropped.
+func parseJSONObjectLenient(b []byte) (map[string]any, error) {
+	b = bytes.TrimPrefix(bytes.TrimSpace(b), utf8BOM)
+	if len(b) == 0 {
+		return map[string]any{}, nil
+	}
+	var v any
+	if err := json.Unmarshal(b, &v); err != nil {
+		return map[string]any{}, err
+	}
+	if s, ok := v.(string); ok {
+		if err := json.Unmarshal([]byte(s), &v); err != nil {
+			return map[string]any{}, fmt.Errorf("body is a JSON string that does not contain JSON: %w", err)
+		}
+	}
+	m, ok := v.(map[string]any)
+	if !ok || m == nil {
+		return map[string]any{}, fmt.Errorf("top-level JSON value is %T, not an object", v)
+	}
+	return m, nil
+}
+
+func bodyPreview(b []byte) string {
+	const max = 200
+	if len(b) <= max {
+		return string(b)
+	}
+	return string(b[:max]) + "..."
 }
 
 // decodeBody decompresses b according to its Content-Encoding so the audit event

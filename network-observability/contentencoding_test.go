@@ -130,3 +130,68 @@ func TestLocalAck_RecordsResponse(t *testing.T) {
 		t.Fatalf("regression: got %s", rb)
 	}
 }
+
+// An NP that gzips a BOM-prefixed ACK: the decode succeeds, but encoding/json rejects
+// the BOM, so before the lenient parse this was recorded as {}.
+func TestMockProxy_GzipWithBOMRecordsResponse(t *testing.T) {
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var buf bytes.Buffer
+		gw := gzip.NewWriter(&buf)
+		_, _ = gw.Write(append([]byte{0xEF, 0xBB, 0xBF}, ackJSON...))
+		_ = gw.Close()
+		w.Header().Set("Content-Encoding", "gzip")
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(200)
+		_, _ = w.Write(buf.Bytes())
+	}))
+	defer upstream.Close()
+	target, _ := url.Parse(upstream.URL)
+	proxy := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		(&httputil.ReverseProxy{Director: func(req *http.Request) {
+			req.URL = target
+			req.Host = target.Host
+		}}).ServeHTTP(w, r)
+	})
+
+	p := auditFor(t, proxy)
+	rb, _ := json.Marshal(p["responseBody"])
+	if string(rb) != ackJSON {
+		t.Fatalf("expected the ACK to be recorded, got %s", rb)
+	}
+}
+
+func TestParseJSONObjectLenient(t *testing.T) {
+	doubleEncoded, _ := json.Marshal(ackJSON)
+	cases := []struct {
+		name    string
+		body    []byte
+		wantErr bool
+	}{
+		{"plain object", []byte(ackJSON), false},
+		{"utf-8 BOM", append([]byte{0xEF, 0xBB, 0xBF}, ackJSON...), false},
+		{"double-encoded object", doubleEncoded, false},
+		{"surrounding whitespace", []byte("\n  " + ackJSON + "\n"), false},
+		{"truncated", []byte(ackJSON[:len(ackJSON)-3]), true},
+		{"trailing garbage", []byte(ackJSON + "\x00"), true},
+		{"top-level array", []byte(`[` + ackJSON + `]`), true},
+		{"plain string", []byte(`"ok"`), true},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			m, err := parseJSONObjectLenient(tc.body)
+			if tc.wantErr {
+				if err == nil {
+					t.Fatalf("expected an error, got %v", m)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("unexpected error: %v", err)
+			}
+			got, _ := json.Marshal(m)
+			if string(got) != ackJSON {
+				t.Fatalf("got %s, want %s", got, ackJSON)
+			}
+		})
+	}
+}
