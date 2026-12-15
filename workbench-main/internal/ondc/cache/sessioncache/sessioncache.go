@@ -54,6 +54,11 @@ func (s *Service) LoadSessionThatExists(ctx context.Context, sessionID string) (
 	return &sess, nil
 }
 
+// UpdateSessionCache records a transaction on the session: it appends to transactionIds and sets
+// flowMap[flowID]. Every other field is written back exactly as it was read: the session is
+// owned by ui-backend, which keeps fields this service has no struct field for (activeStep,
+// formSubmissions, userId, an FD session's fdDeclaration, fdFlowgen and fdFixturesKey, ...), so a
+// round trip through cache.SessionCache would drop them.
 func (s *Service) UpdateSessionCache(ctx context.Context, sessionID, flowID, transactionID string, cacheTTL time.Duration) error {
 	exists, err := s.CheckIfSessionExists(ctx, sessionID)
 	if err != nil {
@@ -63,18 +68,40 @@ func (s *Service) UpdateSessionCache(ctx context.Context, sessionID, flowID, tra
 		return nil
 	}
 
-	sess, err := s.LoadSessionThatExists(ctx, sessionID)
+	raw, err := s.Cache.Get(ctx, sessionID)
 	if err != nil {
 		return err
 	}
-
-	sess.TransactionIds = append(sess.TransactionIds, transactionID)
-	if sess.FlowMap == nil {
-		sess.FlowMap = map[string]string{}
+	var doc map[string]json.RawMessage
+	if err := json.Unmarshal([]byte(raw), &doc); err != nil {
+		return err
 	}
-	sess.FlowMap[flowID] = transactionID
+	if doc == nil {
+		return errors.New("session is not a JSON object")
+	}
 
-	bytes, err := json.Marshal(sess)
+	var ids []string
+	if v, ok := doc["transactionIds"]; ok && string(v) != "null" {
+		if err := json.Unmarshal(v, &ids); err != nil {
+			return err
+		}
+	}
+	ids = append(ids, transactionID)
+	flowMap := map[string]any{}
+	if v, ok := doc["flowMap"]; ok && string(v) != "null" {
+		if err := json.Unmarshal(v, &flowMap); err != nil {
+			return err
+		}
+	}
+	flowMap[flowID] = transactionID
+
+	if doc["transactionIds"], err = json.Marshal(ids); err != nil {
+		return err
+	}
+	if doc["flowMap"], err = json.Marshal(flowMap); err != nil {
+		return err
+	}
+	bytes, err := json.Marshal(doc)
 	if err != nil {
 		return err
 	}
