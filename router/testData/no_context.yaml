@@ -1,0 +1,9 @@
+routingRules:
+  - domain: "*"
+    version: "*"
+    targetType: url
+    target:
+      url: http://mock.example/mock/ONDC:RET10/1.2.5/gcr/pull
+      excludeAction: true
+    endpoints:
+      - pull

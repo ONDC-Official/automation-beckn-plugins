@@ -1013,3 +1013,31 @@ func TestFISTunnelRouting(t *testing.T) {
 		})
 	}
 }
+
+// TestRouteWithoutContext tests that a body with no Beckn context uses the "*" rules.
+func TestRouteWithoutContext(t *testing.T) {
+	router := &Router{
+		rules: make(map[string]map[string]map[string]*model.Route),
+	}
+	rulesFilePath := setupTestConfig(t, "no_context.yaml")
+	defer os.RemoveAll(filepath.Dir(rulesFilePath))
+	if err := router.loadRules(rulesFilePath); err != nil {
+		t.Fatalf("loadRules() err = %v, want nil", err)
+	}
+	reqURL := parseURL(t, "https://wb.example/api-service/ONDC:RET10/1.2.5/gcr/mgmt/api/v1/catalog/pull")
+
+	route, err := router.Route(context.Background(), reqURL, []byte(`{"city":["std:080"],"domain":"ONDC:RET10"}`), nil)
+	if err != nil {
+		t.Fatalf("Route() err = %v, want nil", err)
+	}
+	want := "http://mock.example/mock/ONDC:RET10/1.2.5/gcr/pull"
+	if route.URL.String() != want || !route.ActAsProxy || route.TargetType != targetTypeURL {
+		t.Errorf("Route() = %#v (url %s), want a proxied url route to %s", route, route.URL, want)
+	}
+
+	// a Beckn body never falls back to the "*" rules
+	becknBody := []byte(`{"context":{"domain":"ONDC:RET10","core_version":"1.2.5"}}`)
+	if _, err := router.Route(context.Background(), reqURL, becknBody, nil); err == nil {
+		t.Errorf("Route() with a Beckn context matched the context-less rule")
+	}
+}

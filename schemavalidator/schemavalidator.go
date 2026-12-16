@@ -97,6 +97,9 @@ func (v *schemaValidator) Validate(ctx context.Context, url *url.URL, data []byt
 	if err := json.Unmarshal(data, &jsonData); err != nil {
 		return model.NewBadReqErr(fmt.Errorf("failed to parse JSON data: %v", err))
 	}
+	if endpoint == "search" && isGcrMode(ctx) {
+		relaxGcrSearch(jsonData)
+	}
 	err = schema.Validate(jsonData)
 	if err != nil {
 		// Handle schema validation errors

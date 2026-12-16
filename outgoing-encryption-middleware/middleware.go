@@ -55,8 +55,9 @@ func New(ctx context.Context) (*OutgoingEncryptionWrapper, func(), error) {
 
 // Wrap implements definition.TransportWrapper.
 func (w *OutgoingEncryptionWrapper) Wrap(base http.RoundTripper) http.RoundTripper {
+	// gcrTransport sits below encryption so it sees the final body of every request.
 	return &OutgoingEncryptionTransport{
-		base:   base,
+		base:   &gcrTransport{base: base},
 		keyMgr: w.keyMgr,
 	}
 }

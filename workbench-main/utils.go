@@ -58,7 +58,10 @@ func withSubscriberURL(mockURL, subscriberURL string) string {
 
 func setRequestCookies(requestData *apiservice.WorkbenchRequestData) error {
 	httpReq := requestData.Request
-	
+	// The sender controls the Cookie header (an NP, or another workbench session in
+	// workbench-to-workbench testing). Drop it so it cannot override the session's settings.
+	httpReq.Header.Del("Cookie")
+
 	// val, _ := httpReq.Cookie("header_validation")
 	// if val != nil {
 	// 	return payloadutils.NewBadRequestHTTPError("header validation bypass attempted!")
@@ -115,6 +118,10 @@ func setRequestCookies(requestData *apiservice.WorkbenchRequestData) error {
 	httpReq.AddCookie(&http.Cookie{
 		Name: "use_gateway",
 		Value: getBooleanString(requestData.Difficulty.UseGateway),
+	})
+	httpReq.AddCookie(&http.Cookie{
+		Name: "gcr_mode",
+		Value: getBooleanString(requestData.Difficulty.GcrMode),
 	})
 	httpReq.AddCookie(&http.Cookie{
 		Name: "request_owner",
