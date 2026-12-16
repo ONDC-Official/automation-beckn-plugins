@@ -298,6 +298,12 @@ func (r *Router) Route(ctx context.Context, url *url.URL, body []byte, request *
 	// 	domain = "*"
 	// }
 
+	// A body without a Beckn context (e.g. the GCR catalogue pull) is routed by
+	// the rules written for domain "*" and version "*".
+	if domain == "" && version == "" {
+		domain, version = "*", "*"
+	}
+
 	// Lookup route in the optimized map
 	domainRules, ok := r.rules[domain]
 	if !ok {

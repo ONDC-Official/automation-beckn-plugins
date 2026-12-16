@@ -25,6 +25,7 @@ type SessionDifficulty struct {
 	EncryptionValidation bool `json:"encryptionValidation"`
 	UseCare              bool `json:"useCare"`
 	UseTunnelForFIS	 	 bool `json:"useTunnelForFIS"`
+	GcrMode              bool `json:"gcrMode"`
 }
 
 type Expectation struct {

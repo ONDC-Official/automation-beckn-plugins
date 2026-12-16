@@ -17,6 +17,7 @@ import (
 
 	"github.com/ONDC-Official/automation-beckn-plugins/workbench-main/internal/ondc/payloadutils"
 	"github.com/ONDC-Official/automation-beckn-plugins/workbench-main/internal/receiver"
+	keymanager "github.com/ONDC-Official/automation-beckn-plugins/workbench-keymanager"
 	"github.com/beckn-one/beckn-onix/pkg/log"
 	"github.com/beckn-one/beckn-onix/pkg/plugin/definition"
 )
@@ -31,6 +32,7 @@ type Config struct {
 	MockServiceURL            string
 	TransactionPropertiesPath string // optional: load TransactionProperties from a JSON/YAML file instead of config service
 	TransactionProperties     apiservice.TransactionProperties
+	SubscriberID              string // optional: workbench's own subscriber ID; defaults to the SUBSCRIBER_ID env the keymanager uses
 }
 
 type ondcWorkbench struct {
@@ -61,6 +63,9 @@ func New(ctx context.Context, cache definition.Cache, config *Config) (definitio
 	}
 
 	config.TransactionProperties = transactionProperties
+	if strings.TrimSpace(config.SubscriberID) == "" {
+		config.SubscriberID = keymanager.NewEnv().SubscriberID
+	}
 	log.Infof(ctx, "transaction properties loaded: %#+v", transactionProperties)
 	
 	txnCache := &transactioncache.Service{
@@ -175,6 +180,19 @@ func (w *ondcWorkbench) validateContext(ctx context.Context,request *http.Reques
 		return err
 	}
 
+	customResponse := w.syncAckBody(request, payloadEnv, raw)
+	customBytes, _ := json.Marshal(customResponse)
+	encoded := base64.StdEncoding.EncodeToString(customBytes)
+	request.AddCookie(&http.Cookie{
+		Name:  "custom-response-body",
+		Value: encoded,
+	})
+	return nil
+}
+
+
+// syncAckBody builds the sync ACK returned to the sender of the request.
+func (w *ondcWorkbench) syncAckBody(request *http.Request, payloadEnv apiservice.PayloadEnvelope, raw apiservice.PayloadRaw) map[string]interface{} {
 	version:= payloadEnv.Context.Version
 	if(version == "" ){
 		version = payloadEnv.Context.CoreVersion
@@ -186,12 +204,8 @@ func (w *ondcWorkbench) validateContext(ctx context.Context,request *http.Reques
 	}else{
 		customResponse = payloadutils.NewAckObject(nil)
 	}
-	customBytes, _ := json.Marshal(customResponse)
-	encoded := base64.StdEncoding.EncodeToString(customBytes)
-	request.AddCookie(&http.Cookie{
-		Name:  "custom-response-body",
-		Value: encoded,
-	})
-	return nil
+	if w.isGcrSearch(request, payloadEnv.Context.Action) {
+		addBppsNotifiedTag(customResponse, w.workbenchSubscriberID(request))
+	}
+	return customResponse
 }
-

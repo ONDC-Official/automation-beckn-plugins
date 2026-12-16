@@ -32,6 +32,9 @@ type Config struct {
 	DebugMode bool `json:"debugMode" yaml:"debugMode"`
 }
 
+// performL1 is the domain's generated L1 (a variable so tests can stand in a domain).
+var performL1 = validationpkg.PerformL1validations
+
 type ondcValidator struct {
 	config *Config
 	cache  definition.Cache
@@ -46,7 +49,17 @@ func (v *ondcValidator) ValidatePayload(ctx context.Context, url *url.URL, paylo
 	}
 	// endpoint := path.Base(url.String())
 	endpoint := path.Base(url.Path)
-	result,err := validationpkg.PerformL1validations(endpoint, payloadData, &validationutils.ValidationConfig{
+	// In a GCR session GCR's additions are checked by GCR's rules (gcr.go), and the
+	// domain's L1 runs on the rest of the payload.
+	gcr := isGcrMode(ctx)
+	var gcrErrors []model.Error
+	if gcr {
+		gcrErrors = gcrL1(endpoint, payloadData)
+		if endpoint == "search" {
+			relaxGcrSearchL1(payloadData)
+		}
+	}
+	result,err := performL1(endpoint, payloadData, &validationutils.ValidationConfig{
 		StateFullValidations: v.config.StateFullValidations,
 		Debug: 			  v.config.DebugMode,
 		OnlyInvalid: true,
@@ -58,17 +71,11 @@ func (v *ondcValidator) ValidatePayload(ctx context.Context, url *url.URL, paylo
 	log.Infof(ctx,"L1 validation completed with error count: %#+v", len(result))
 
 	if err != nil {
+		// e.g. an action the domain's spec does not have, GCR session or not
 		return fmt.Errorf("validation error: %w", err)
 	}
-
-	if len(result) > 0 {
-
-		if(result[0].Valid){
-			log.Infof(ctx,"L1 validation successful for URL: %s", url.String())
-			return nil
-		}
-
-		var ondcErrors []model.Error
+	ondcErrors := gcrErrors
+	if len(result) > 0 && !result[0].Valid {
 		for _, res := range result {
 			ondcErrors = append(ondcErrors, model.Error{
 				Code:        strconv.Itoa(res.Code),
@@ -76,25 +83,33 @@ func (v *ondcValidator) ValidatePayload(ctx context.Context, url *url.URL, paylo
 				Paths: "",
 			})
 		}
-
-		subscriberID := os.Getenv("SUBSCRIBER_ID")
-		if subscriberID == "" {
-			subscriberID = "workbench.ondc.tech"
-		}
-		version := env.Context.Version
-		if version == "" {
-			version = env.Context.CoreVersion
-		}
-		docURL := fmt.Sprintf("https://%s/validations/developer-guide/%s/%s", subscriberID, env.Context.Domain, version)
-		ondcErrors = append(ondcErrors, model.Error{
-			Code:    "",
-			Message: fmt.Sprintf("for full list of validations refer %s", docURL),
-			Paths:   "",
-		})
-		return &model.SchemaValidationErr{Errors: ondcErrors}
 	}
-	log.Infof(ctx,"L1 validation successful for URL: %s", url.String())
-	return nil
+	if len(ondcErrors) == 0 {
+		log.Infof(ctx,"L1 validation successful for URL: %s", url.String())
+	}
+	return l1Failure(ondcErrors, env)
+}
+
+// l1Failure is nil without errors, else the errors and where the domain's rules are documented.
+func l1Failure(ondcErrors []model.Error, env payloadEnvelope) error {
+	if len(ondcErrors) == 0 {
+		return nil
+	}
+	subscriberID := os.Getenv("SUBSCRIBER_ID")
+	if subscriberID == "" {
+		subscriberID = "workbench.ondc.tech"
+	}
+	version := env.Context.Version
+	if version == "" {
+		version = env.Context.CoreVersion
+	}
+	docURL := fmt.Sprintf("https://%s/validations/developer-guide/%s/%s", subscriberID, env.Context.Domain, version)
+	ondcErrors = append(ondcErrors, model.Error{
+		Code:    "",
+		Message: fmt.Sprintf("for full list of validations refer %s", docURL),
+		Paths:   "",
+	})
+	return &model.SchemaValidationErr{Errors: ondcErrors}
 }
 
 func (v *ondcValidator) SaveValidationData(ctx context.Context, url *url.URL, payload []byte) error {
