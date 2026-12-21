@@ -123,3 +123,25 @@ func TestSetRequestCookiesIgnoresSenderCookies(t *testing.T) {
 		t.Errorf("protocol_validation = %q, want the session's value %q", c.Value, "true")
 	}
 }
+
+func TestSigningSubscriberID(t *testing.T) {
+	req := httptest.NewRequest(http.MethodPost, "/catalog_rejection", nil)
+	data := func(gcr bool) *apiservice.WorkbenchRequestData {
+		d := &apiservice.WorkbenchRequestData{Request: req, SubscriberID: "gcr-test-buyer.workbench.example.com"}
+		d.Difficulty.GcrMode = gcr
+		return d
+	}
+	caller := &ondcWorkbench{Config: &Config{ModuleType: string(apiservice.Caller), SubscriberID: "workbench.example.com"}}
+	receiver := &ondcWorkbench{Config: &Config{ModuleType: string(apiservice.Receiver), SubscriberID: "workbench.example.com"}}
+
+	// GCR forwarding a buyer app's catalog_rejection signs as itself, not as the bap_id
+	if got := caller.signingSubscriberID(req, data(true)); got != "workbench.example.com" {
+		t.Errorf("GCR mode caller: got %q, want the workbench's own ID", got)
+	}
+	if got := caller.signingSubscriberID(req, data(false)); got != "gcr-test-buyer.workbench.example.com" {
+		t.Errorf("caller outside GCR mode: got %q, want the context's ID", got)
+	}
+	if got := receiver.signingSubscriberID(req, data(true)); got != "gcr-test-buyer.workbench.example.com" {
+		t.Errorf("receiver: got %q, want the context's ID", got)
+	}
+}

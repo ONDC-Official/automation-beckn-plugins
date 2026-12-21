@@ -149,6 +149,7 @@ func (w *ondcWorkbench) receive(ctx context.Context, request *http.Request,body 
 			mockURL = withSubscriberURL(mockURL, workbenchRequestData.SubscriberURL)
 		}
 		workbenchRequestData.MockURL = mockURL
+		workbenchRequestData.SubscriberID = w.signingSubscriberID(request, workbenchRequestData)
 		err:= setRequestCookies(workbenchRequestData)
 		if(err != nil){
 			log.Errorf(ctx,err,"failed to set request cookies for transaction ID: %s",workbenchRequestData.TransactionID)
