@@ -36,12 +36,18 @@ import (
 //  2. Verify Authorization header against the decrypted plaintext ✓
 type OutgoingEncryptionTransport struct {
 	base   http.RoundTripper
-	keyMgr *keymanager.KeyMgr
+	keyMgr encryptionKeys
+}
+
+// encryptionKeys is the part of the workbench key manager the transport uses.
+type encryptionKeys interface {
+	LookupNPKeysByDomain(ctx context.Context, subscriberID string, domain string) (signingPublicKey string, encrPublicKey string, err error)
+	GetEncrPrivateKey() string
 }
 
 // OutgoingEncryptionWrapper implements definition.TransportWrapper.
 type OutgoingEncryptionWrapper struct {
-	keyMgr *keymanager.KeyMgr
+	keyMgr encryptionKeys
 }
 
 // New creates the outgoing encryption transport wrapper.
@@ -116,7 +122,6 @@ func (t *OutgoingEncryptionTransport) RoundTrip(req *http.Request) (*http.Respon
 
 	// Extract context.domain and target NP subscriber ID from the outgoing ONDC payload body.
 	// For outgoing encryption we need the RECEIVER's encr_public_key, not our own.
-	// The receiver is context.bpp_id (when caller is BAP sending to BPP).
 	var payload becknContext
 	if jsonErr := json.Unmarshal(bodyBytes, &payload); jsonErr != nil {
 		log.Errorf(ctx, jsonErr, "outgoing-encryption-middleware: failed to parse request body for domain")
@@ -129,19 +134,22 @@ func (t *OutgoingEncryptionTransport) RoundTrip(req *http.Request) (*http.Respon
 		return nil, fmt.Errorf("outgoing-encryption-middleware: context.domain is empty in request body")
 	}
 
-	// Determine subscriber ID for registry lookup based on action type:
-	//   action APIs  (search, select, init, confirm, ...) → use bap_id
-	//   on_action APIs (on_search, on_select, on_init, ...) → use bpp_id
+	// Determine the receiver's subscriber ID for registry lookup based on action type:
+	//   action APIs  (search, select, init, confirm, ...) are sent BAP → BPP: use bpp_id
+	//   on_action APIs (on_search, on_select, on_init, ...) are sent BPP → BAP: use bap_id
+	// The other ID is the sender — the workbench itself — and encrypting for our own key
+	// gives a body the receiver cannot decrypt.
 	action := strings.TrimSpace(payload.Context.Action)
 	var subscriberID string
 	if strings.HasPrefix(action, "on_") {
-		subscriberID = strings.TrimSpace(payload.Context.BppID)
-		log.Infof(ctx, "outgoing-encryption-middleware: on_action=%s → using bpp_id=%s for registry lookup", action, subscriberID)
-	} else {
 		subscriberID = strings.TrimSpace(payload.Context.BapID)
-		log.Infof(ctx, "outgoing-encryption-middleware: action=%s → using bap_id=%s for registry lookup", action, subscriberID)
+		log.Infof(ctx, "outgoing-encryption-middleware: on_action=%s → using bap_id=%s for registry lookup", action, subscriberID)
+	} else {
+		subscriberID = strings.TrimSpace(payload.Context.BppID)
+		log.Infof(ctx, "outgoing-encryption-middleware: action=%s → using bpp_id=%s for registry lookup", action, subscriberID)
 	}
 
+	// e.g. a search broadcast through the gateway, which has no bpp_id.
 	if subscriberID == "" {
 		log.Infof(ctx, "outgoing-encryption-middleware: subscriber ID empty for action=%s — skipping encryption", action)
 		return t.base.RoundTrip(req)
