@@ -45,6 +45,7 @@ func (w *workbenchProvider) New(ctx context.Context,cache definition.Cache,confi
 		ConfigServiceURL:          configServiceURL,
 		MockServiceURL:            mockServiceURL,
 		TransactionPropertiesPath: transactionPropertiesPath,
+		SubscriberID:              config["subscriberId"],
 	})
 }
 // Provider is the exported provider instance for the Workbench plugin

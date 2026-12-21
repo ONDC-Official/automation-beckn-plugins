@@ -38,6 +38,16 @@ func (m *EncryptionMiddleware) handler(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		ctx := r.Context()
 
+		if status, gzErr := decodeGzipBody(r); gzErr != nil {
+			log.Errorf(ctx, gzErr, "encryption-middleware: failed to decode gzip request body")
+			msg := "invalid gzip request body"
+			if status == http.StatusRequestEntityTooLarge {
+				msg = fmt.Sprintf("gzip request body too large: it decompresses to more than %d MB", maxDecodedBodyBytes>>20)
+			}
+			http.Error(w, msg, status)
+			return
+		}
+
 		bodyBytes, err := io.ReadAll(r.Body)
 		if err != nil {
 			log.Errorf(ctx, err, "encryption-middleware: failed to read request body")
