@@ -15,6 +15,7 @@ import (
 //   - the auto flag of the catalog_full tag (paginated catalogue) is GCR's.
 //   - a feature discovery search has no context.city (the domain's L1 sees "*") and its
 //     bap_features tag is GCR's.
+//   - a provider pull names the provider in message.intent.provider, which must carry an id.
 // Everything else, catalog_rejection included, is the domain's: its own L1 applies, and a
 // domain whose spec has no catalog_rejection rejects it, GCR session or not.
 
@@ -82,6 +83,13 @@ func gcrSearchL1(root map[string]any) []model.Error {
 	}
 	if _, hasCity := asMap(root["context"])["city"]; !hasCity && !hasFeatures {
 		errs = append(errs, gcrError("message.intent.tags", "a feature discovery search (no context.city) must carry the bap_features tag"))
+	}
+	// A provider pull names the provider by ID. The domain's schema never sees
+	// intent.provider in a GCR session (it predates GCR), so its ID is checked here.
+	if provider, named := asMap(asMap(root["message"])["intent"])["provider"]; named {
+		if strings.TrimSpace(text(asMap(provider)["id"])) == "" {
+			errs = append(errs, gcrError("message.intent.provider.id", "a search that names a provider must carry message.intent.provider.id"))
+		}
 	}
 	return errs
 }

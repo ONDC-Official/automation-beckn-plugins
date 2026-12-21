@@ -6,6 +6,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 )
 
@@ -82,5 +83,9 @@ func TestGzipBombIsRejected(t *testing.T) {
 	rec, _, seen := serve(r)
 	if seen != nil || rec.Code != http.StatusRequestEntityTooLarge {
 		t.Errorf("status = %d, reached next = %v; want 413 and not reached", rec.Code, seen != nil)
+	}
+	// the NP is told why, not that the gzip is invalid
+	if body := rec.Body.String(); !strings.Contains(body, "too large") {
+		t.Errorf("body = %q, want it to say the body is too large", body)
 	}
 }

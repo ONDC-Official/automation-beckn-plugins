@@ -27,6 +27,11 @@ func gcrSearch(city, tags string) []byte {
 	return []byte(`{"context":{"action":"search",` + city + gcrContext + `},"message":{"intent":{` + payment + `,"tags":[` + tags + `]}}}`)
 }
 
+// The search with message.intent.provider set to provider (a JSON object).
+func withProvider(search []byte, provider string) []byte {
+	return []byte(strings.Replace(string(search), `"intent":{`, `"intent":{"provider":`+provider+`,`, 1))
+}
+
 func gcrRejection(message string) []byte {
 	return []byte(`{"context":{"action":"catalog_rejection","city":"std:080",` + gcrContext + `},"message":{` + message + `}}`)
 }
@@ -94,6 +99,7 @@ func TestGcrL1Rules(t *testing.T) {
 	}{
 		{"auto not a boolean", "search", gcrSearch(`"city":"std:080",`, bapTerms+`,{"code":"catalog_full","list":[{"code":"auto","value":"yes"}]}`), "catalog_full auto"},
 		{"feature discovery without bap_features", "search", gcrSearch("", bapTerms), "bap_features"},
+		{"provider pull without a provider id", "search", withProvider(gcrSearch(`"city":"std:080",`, bapTerms), `{"descriptor":{"name":"P1"}}`), "provider.id"},
 	}
 	for _, c := range cases {
 		err := validate(t, stepContext(gcrSession), c.endpoint, c.payload)
@@ -117,6 +123,23 @@ func TestGcrCatalogRejectionIsTheDomains(t *testing.T) {
 			}
 		}
 	}
+}
+
+// A provider pull that names its provider by ID meets GCR's rules.
+func TestGcrProviderPullWithIdPasses(t *testing.T) {
+	payload := withProvider(gcrSearch(`"city":"std:080",`, bapTerms), `{"id":"P1"}`)
+	for _, e := range gcrL1("search", mustPayload(t, payload)) {
+		t.Errorf("GCR rule failed: %s", e.Message)
+	}
+}
+
+func mustPayload(t *testing.T, raw []byte) any {
+	t.Helper()
+	payload, _, _, err := convertToPayload(raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return payload
 }
 
 // The domain's own rules still apply to the rest of a GCR search.
