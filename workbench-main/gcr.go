@@ -36,6 +36,17 @@ func (w *ondcWorkbench) workbenchSubscriberID(request *http.Request) string {
 	return host
 }
 
+// signingSubscriberID is who a call is signed as: the context's bap_id or bpp_id, or in
+// GCR mode, the workbench itself for every call it sends. There it plays GCR, which signs
+// what it sends as itself, also a catalog_rejection it forwards with the buyer app's
+// bap_id (S9). A receiver looks the keyId up in the registry, and only GCR is in it.
+func (w *ondcWorkbench) signingSubscriberID(request *http.Request, data *apiservice.WorkbenchRequestData) string {
+	if w.Config.ModuleType == string(apiservice.Caller) && data.Difficulty.GcrMode {
+		return w.workbenchSubscriberID(request)
+	}
+	return data.SubscriberID
+}
+
 // addBppsNotifiedTag adds the tag a gateway returns in its sync ACK to a search, listing
 // the BPPs the search was sent to. In GCR mode that is the workbench itself.
 func addBppsNotifiedTag(ack map[string]any, bppID string) {
