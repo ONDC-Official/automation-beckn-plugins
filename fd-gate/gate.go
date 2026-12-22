@@ -137,6 +137,16 @@ func NewGate(c *Config, d Deps) (*Gate, error) {
 // Handler wraps next.
 func (g *Gate) Handler(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		// The ONIX handler behind fd-gate forwards an async request to the playground in a
+		// post-response hook, with a context built from this request's. A proxy that closes the
+		// connection once the ACK is written (nginx without an upstream keep-alive) cancels that
+		// context and kills the forward mid-flight ("context canceled"), so the callback never
+		// comes. FD's forwards can run for hundreds of ms (the engine builds on a session's first
+		// message), so they lose that race; Beckn's (~20 ms) rarely do. Dropping the cancellation
+		// here, on FD routes only, keeps every value (the post-response hooks included) and leaves
+		// the forward bounded by the HTTP client's responseHeaderTimeout. Beckn routes never run
+		// fd-gate. TestHandlerForwardSurvivesClientDisconnect pins the ONIX behaviour this relies on.
+		r = r.WithContext(context.WithoutCancel(r.Context()))
 		rw := &trackingWriter{ResponseWriter: w}
 		method, uri := r.Method, requestURIOf(r) // serve rewrites r
 		defer func() {
