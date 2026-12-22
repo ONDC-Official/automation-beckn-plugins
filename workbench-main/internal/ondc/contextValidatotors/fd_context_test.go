@@ -80,7 +80,7 @@ func newFDFixture(t *testing.T, history ...cache.ApiData) *fdFixture {
 	svc := &transactioncache.Service{Cache: &fdMemCache{m: map[string]string{}}}
 	fx := &fdFixture{
 		t:     t,
-		cv:    NewContextValidator(svc, fdProperties()),
+		cv:    NewContextValidator(svc, fdProperties(), apiservice.Receiver),
 		svc:   svc,
 		key:   svc.CreateTransactionKey(fdTxnID, fdSubscriberURL),
 		txn:   &cache.TransactionCache{ApiList: []any{}, LatestTimestamp: time.Unix(0, 0).UTC().Format(time.RFC3339Nano)},
