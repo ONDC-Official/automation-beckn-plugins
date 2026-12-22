@@ -365,6 +365,14 @@ func (w *Wrapper) prepare(req *http.Request) (*http.Request, *http.Response) {
 		return refuse(http.StatusBadRequest, CodeHostNotAllowed, "HOST_NOT_ALLOWED", "%s", msg)
 	}
 
+	// FLOWGEN (phase 4): transport faults for generated negative flows. A step whose scenario asks
+	// for expiredTtl or badSignature is sent with a lapsed timestamp or a signature that does not
+	// verify, so the flow can check the participant refuses it with a PROTOCOL error.
+	faults := faultsOf(req.Header.Get(fdroute.HeaderFdScenario))
+	if faults.expiredTtl && route.Method != http.MethodGet {
+		body = withLapsedTimestamp(body, w.now())
+	}
+
 	out := req.Clone(req.Context())
 	out.URL = target
 	out.Host = target.Host
@@ -399,6 +407,10 @@ func (w *Wrapper) prepare(req *http.Request) (*http.Request, *http.Response) {
 	if err != nil {
 		return refuse(http.StatusInternalServerError, CodeSigningDisabled, "SIGNING_UNAVAILABLE", "signing string: %v", err)
 	}
+	if faults.badSignature {
+		// Signed over a different string: well formed, but it does not verify.
+		ss += "\n(fault): bad-signature"
+	}
 	sig, err := fdsig.Sign(ss, w.privateKey)
 	if err != nil {
 		return refuse(http.StatusInternalServerError, CodeSigningDisabled, "SIGNING_UNAVAILABLE", "sign: %v", err)
@@ -414,7 +426,51 @@ func (w *Wrapper) prepare(req *http.Request) (*http.Request, *http.Response) {
 // refusal is the NACK response for a request fd-transport will not send. It echoes the
 // internal body's context and names the code in X-Pwb-Fd-Gate-Error, so the playground can
 // tell the workbench's refusal from a participant's answer.
-func refusal(req *http.Request, body []byte, status int, code, party, message string) *http.Response {
+// FLOWGEN: helpers for the faults above. REVIEW: this block was inserted between refusal's doc
+// comment (the three lines above) and refusal itself, and `refusal(req *http.Request,body` lost
+// its space; move the block and run gofmt before upstreaming.
+// faults are the transport-level deviations a flow step asks for, read from the step's
+// scenario directives (X-Pwb-Fd-Scenario, set by fd-gate for the workbench's own sends).
+type faults struct{ badSignature, expiredTtl bool }
+
+func faultsOf(scenario string) faults {
+	var sc map[string]any
+	if strings.TrimSpace(scenario) == "" || json.Unmarshal([]byte(scenario), &sc) != nil {
+		return faults{}
+	}
+	on := func(k string) bool { v, ok := sc[k]; return ok && v != nil && v != false }
+	return faults{badSignature: on("badSignature"), expiredTtl: on("expiredTtl")}
+}
+
+// lapsedBy is how far before now an expiredTtl message is stamped: past any FD ttl.
+const lapsedBy = 24 * time.Hour
+
+// withLapsedTimestamp re-stamps the body's context.timestamp so the message arrives after its ttl.
+// A body that is not a JSON object with a context is returned unchanged.
+func withLapsedTimestamp(body []byte, now time.Time) []byte {
+	var doc map[string]json.RawMessage
+	if json.Unmarshal(body, &doc) != nil {
+		return body
+	}
+	var ctx map[string]json.RawMessage
+	if json.Unmarshal(doc["context"], &ctx) != nil || ctx == nil {
+		return body
+	}
+	ts, _ := json.Marshal(now.Add(-lapsedBy).UTC().Format("2006-01-02T15:04:05.000Z"))
+	ctx["timestamp"] = ts
+	c, err := json.Marshal(ctx)
+	if err != nil {
+		return body
+	}
+	doc["context"] = c
+	out, err := json.Marshal(doc)
+	if err != nil {
+		return body
+	}
+	return out
+}
+
+func refusal(req *http.Request,body []byte, status int, code, party, message string) *http.Response {
 	nack := fdwire.NackBody(contextOf(body), fdwire.WorkbenchError(code, message, party, ""))
 	return &http.Response{
 		Status: fmt.Sprintf("%d %s", status, http.StatusText(status)), StatusCode: status,

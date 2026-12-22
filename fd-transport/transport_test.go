@@ -552,3 +552,66 @@ func TestParseConfigMockServerURLIsInternal(t *testing.T) {
 		t.Fatal("mock:3000 should be internal")
 	}
 }
+
+func TestScenarioFaults(t *testing.T) {
+	type seen struct {
+		uri    string
+		header http.Header
+		body   []byte
+	}
+	got := make(chan seen, 1)
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		b, _ := io.ReadAll(r.Body)
+		got <- seen{r.RequestURI, r.Header.Clone(), b}
+		w.WriteHeader(http.StatusAccepted)
+	}))
+	defer srv.Close()
+	rt := newWrapper(t).Wrap(srv.Client().Transport)
+	body := []byte(`{"context":{"action":"application_confirm","timestamp":"2026-01-01T00:00:00.000Z","ttl":"PT30S"},"fdEnvelope":{},"message":{}}`)
+	send := func(scenario string) seen {
+		req := internalRequest(srv.URL+"/fd/application_confirm", "application_confirm", `{"applicationId":"A-1"}`, body)
+		req.Header.Set(fdroute.HeaderFdScenario, scenario)
+		resp, err := rt.RoundTrip(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp.Body.Close()
+		return <-got
+	}
+
+	s := send(`{"badSignature":true}`)
+	if !bytes.Equal(s.body, body) || s.header.Get("Digest") != fdsig.Digest(body) {
+		t.Fatalf("badSignature changed the body: %q", s.body)
+	}
+	_, pub := keys()
+	auth, err := fdsig.ParseAuthorization(s.header.Get("Authorization"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	ss, _ := fdsig.SigningString(auth.Headers, fdsig.Inputs{Method: "POST", RequestTarget: s.uri, Created: auth.Created, Expires: auth.Expires, Body: body})
+	if fdsig.Verify(ss, auth.Signature, pub) == nil {
+		t.Fatal("badSignature: the signature verifies")
+	}
+	if s.header.Get(fdroute.HeaderFdScenario) != "" {
+		t.Fatal("scenario header on the wire")
+	}
+
+	s = send(`{"expiredTtl":true}`)
+	verifyOutbound(t, "POST", s.uri, s.header, s.body)
+	var doc struct {
+		Context struct{ Action, Timestamp, Ttl string } `json:"context"`
+	}
+	if err := json.Unmarshal(s.body, &doc); err != nil {
+		t.Fatal(err)
+	}
+	ts, err := time.Parse(time.RFC3339, doc.Context.Timestamp)
+	if err != nil || !ts.Equal(testNow.Add(-lapsedBy).Truncate(time.Millisecond)) || doc.Context.Action != "application_confirm" || doc.Context.Ttl != "PT30S" {
+		t.Fatalf("expiredTtl context %+v (%v)", doc.Context, err)
+	}
+
+	s = send(`{"expectRefusal":"ANY"}`)
+	if !bytes.Equal(s.body, body) {
+		t.Fatal("a non-transport scenario changed the body")
+	}
+	verifyOutbound(t, "POST", s.uri, s.header, s.body)
+}
