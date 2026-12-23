@@ -15,10 +15,10 @@ import (
 
 const fdBodyDigestKeyPrefix = "FD_BODY_SHA256::"
 
-// fdBodyDigestTTL keeps a digest as long as the transaction it belongs to, which neither the
-// workbench nor (by default) the recorder expires. A digest that expired early would turn a
-// genuine replay into a MESSAGE_ID_REUSED refusal.
-const fdBodyDigestTTL time.Duration = 0
+// fdBodyDigestTTL keeps a digest at least as long as the transaction it belongs to (the API
+// service's transaction TTL is 4 days), so a genuine replay is never turned into a
+// MESSAGE_ID_REUSED refusal, and then lets it expire: 7 days, as fd-gate's FD_OBJ keys.
+const fdBodyDigestTTL = 7 * 24 * time.Hour
 
 // FDBodyDigestKey is the cache key of a message's body digest within a transaction.
 func (s *Service) FDBodyDigestKey(transSubKey, messageID string) string {

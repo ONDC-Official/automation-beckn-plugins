@@ -55,7 +55,7 @@ func TestFDBodyDigestRoundTrip(t *testing.T) {
 	if want := "FD_BODY_SHA256::txn-1::https://np.example/fd::m1"; key != want {
 		t.Fatalf("FDBodyDigestKey() = %q, want %q", key, want)
 	}
-	if ttl := cache.ttls[key]; ttl != 0 {
-		t.Fatalf("digest TTL = %v, want 0 (lives as long as the transaction)", ttl)
+	if ttl := cache.ttls[key]; ttl != 7*24*time.Hour {
+		t.Fatalf("digest TTL = %v, want 7 days (outlives the transaction, then expires)", ttl)
 	}
 }
