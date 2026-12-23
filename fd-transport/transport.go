@@ -423,12 +423,6 @@ func (w *Wrapper) prepare(req *http.Request) (*http.Request, *http.Response) {
 	return out, nil
 }
 
-// refusal is the NACK response for a request fd-transport will not send. It echoes the
-// internal body's context and names the code in X-Pwb-Fd-Gate-Error, so the playground can
-// tell the workbench's refusal from a participant's answer.
-// FLOWGEN: helpers for the faults above. REVIEW: this block was inserted between refusal's doc
-// comment (the three lines above) and refusal itself, and `refusal(req *http.Request,body` lost
-// its space; move the block and run gofmt before upstreaming.
 // faults are the transport-level deviations a flow step asks for, read from the step's
 // scenario directives (X-Pwb-Fd-Scenario, set by fd-gate for the workbench's own sends).
 type faults struct{ badSignature, expiredTtl bool }
@@ -470,7 +464,10 @@ func withLapsedTimestamp(body []byte, now time.Time) []byte {
 	return out
 }
 
-func refusal(req *http.Request,body []byte, status int, code, party, message string) *http.Response {
+// refusal is the NACK response for a request fd-transport will not send. It echoes the
+// internal body's context and names the code in X-Pwb-Fd-Gate-Error, so the playground can
+// tell the workbench's refusal from a participant's answer.
+func refusal(req *http.Request, body []byte, status int, code, party, message string) *http.Response {
 	nack := fdwire.NackBody(contextOf(body), fdwire.WorkbenchError(code, message, party, ""))
 	return &http.Response{
 		Status: fmt.Sprintf("%d %s", status, http.StatusText(status)), StatusCode: status,
