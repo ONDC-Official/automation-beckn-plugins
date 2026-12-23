@@ -1,3 +1,5 @@
+//go:build fd
+
 package payloadutils
 
 import "github.com/beckn-one/beckn-onix/pkg/model"

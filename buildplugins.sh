@@ -36,6 +36,12 @@ else
     PLUGINS_DIR="$ROOT_DIR/plugins"
 fi
 GO_BIN="${GO:-go}"
+# FD (ONDC:FIS14:FD) code in the shared plugins is compiled in only with -tags fd (PWB_PROFILE=fd);
+# a Beckn build (no profile) compiles none of it.
+TAGS=()
+if [[ "${PWB_PROFILE:-}" == "fd" ]]; then
+    TAGS=(-tags fd)
+fi
 TRIMPATH="${TRIMPATH:-0}"
 mkdir -p "$PLUGINS_DIR"
 
@@ -46,9 +52,9 @@ build_plugin() {
     local out="$PLUGINS_DIR/${name}.so"
     echo "==> Building ${name}.so from ${module_dir}"
     if [[ "$TRIMPATH" == "1" ]]; then
-        ( cd "$ROOT_DIR/$module_dir" && "$GO_BIN" build -buildmode=plugin -trimpath -o "$out" "$pkg" )
+        ( cd "$ROOT_DIR/$module_dir" && "$GO_BIN" build -buildmode=plugin ${TAGS[@]+"${TAGS[@]}"} -trimpath -o "$out" "$pkg" )
     else
-        ( cd "$ROOT_DIR/$module_dir" && "$GO_BIN" build -buildmode=plugin -o "$out" "$pkg" )
+        ( cd "$ROOT_DIR/$module_dir" && "$GO_BIN" build -buildmode=plugin ${TAGS[@]+"${TAGS[@]}"} -o "$out" "$pkg" )
     fi
 }
 

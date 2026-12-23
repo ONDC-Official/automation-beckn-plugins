@@ -1,3 +1,5 @@
+//go:build fd
+
 package ondcworkbench
 
 import (
