@@ -67,8 +67,7 @@ func (r *WorkbenchRequestReceiver) ReceiveFromNP(ctx context.Context, requestDat
 			log.Errorf(ctx, sessionErr, "failed to load session data for session id: %s", requestData.SessionID)
 			return payloadutils.NewInternalServerNackError(sessionErr.Error(), requestData.BodyRaw["context"])
 		}
-		requestData.Difficulty = sessionData.SessionDifficulty
-		requestData.UsecaseID = sessionData.UsecaseId
+		requestData.Difficulty, requestData.UsecaseID = flowSettings(sessionData, requestData.FlowID)
 		r.assignTransactionToSession(ctx, requestData.SessionID, requestData.FlowID, requestData.TransactionID)
 		return nil
 	}
@@ -151,8 +150,7 @@ func (r *WorkbenchRequestReceiver) ReceiveFromMock(ctx context.Context, requestD
 			fmt.Sprintf("session data not found for session id: %s", requestData.SessionID),
 		)
 	}
-	requestData.Difficulty = sessionData.SessionDifficulty
-	requestData.UsecaseID = sessionData.UsecaseId
+	requestData.Difficulty, requestData.UsecaseID = flowSettings(sessionData, requestData.FlowID)
 	r.assignTransactionToSession(ctx, requestData.SessionID, requestData.FlowID, requestData.TransactionID)
 	return nil
 }
@@ -208,8 +206,7 @@ func (r *WorkbenchRequestReceiver) handleTransactionWhichExits(
 		if sessionErr != nil {
 			return payloadutils.NewInternalServerNackError(sessionErr.Error(), requestData.BodyRaw["context"])
 		}
-		difficulty = sessionData.SessionDifficulty
-		requestData.UsecaseID = sessionData.UsecaseId
+		difficulty, requestData.UsecaseID = flowSettings(sessionData, transactionData.FlowId)
 	}
 	requestData.Difficulty = difficulty
 	requestData.FlowID = transactionData.FlowId
