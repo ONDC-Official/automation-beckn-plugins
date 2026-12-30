@@ -37,9 +37,15 @@ func TestFlowSettings(t *testing.T) {
 func TestFlowSettingsKeepsSessionsApart(t *testing.T) {
 	// what the user switches on or off for the normal flows does not reach a GCR case
 	session := &cache.SessionCache{NpType: "BPP", UsecaseId: "GROCERY"}
-	session.SessionDifficulty = cache.SessionDifficulty{UseGateway: true, UseGzip: true}
+	session.SessionDifficulty = cache.SessionDifficulty{
+		UseGateway: true, UseGzip: true, EncryptionValidation: true, UseCare: true, UseTunnelForFIS: true,
+	}
 	got, _ := flowSettings(session, "GCR_S01")
-	if got.UseGateway || got.UseGzip || !got.ProtocolValidations || !got.HeaderValidaton {
+	want := cache.SessionDifficulty{
+		GcrMode: true, ProtocolValidations: true, StopAfterFirstNack: true,
+		SensitiveTTL: true, TimeValidations: true, HeaderValidaton: true,
+	}
+	if got != want {
 		t.Errorf("a GCR case took the session's settings: %+v", got)
 	}
 	normal, _ := flowSettings(session, "Discovery_Flow")

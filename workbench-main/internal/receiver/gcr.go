@@ -22,7 +22,6 @@ const (
 // https://testing), and what GCR sends is not checked against the domain's rules, which
 // predate GCR.
 func flowSettings(session *cache.SessionCache, flowID string) (cache.SessionDifficulty, string) {
-	settings := session.SessionDifficulty
 	var usecase, testedApp string
 	switch {
 	case strings.HasPrefix(flowID, gcrSellerFlow):
@@ -30,19 +29,21 @@ func flowSettings(session *cache.SessionCache, flowID string) (cache.SessionDiff
 	case strings.HasPrefix(flowID, gcrBuyerFlow):
 		usecase, testedApp = gcrBuyerUsecase, "BAP"
 	default:
+		settings := session.SessionDifficulty
 		settings.GcrMode = false
 		return settings, session.UsecaseId
 	}
 
 	actsAsGcr := session.NpType == testedApp
-	settings.GcrMode = actsAsGcr
-	settings.ProtocolValidations = actsAsGcr
-	settings.StopAfterFirstNack = actsAsGcr
-	// GCR sends gzipped catalogues to buyer apps
-	settings.UseGzip = actsAsGcr && testedApp == "BAP"
-	settings.UseGateway = false
-	settings.SensitiveTTL = true
-	settings.TimeValidations = true
-	settings.HeaderValidaton = true
-	return settings, usecase
+	// Built afresh: a setting not named here is off, whatever the session has
+	return cache.SessionDifficulty{
+		GcrMode:             actsAsGcr,
+		ProtocolValidations: actsAsGcr,
+		StopAfterFirstNack:  actsAsGcr,
+		// GCR sends gzipped catalogues to buyer apps
+		UseGzip:         actsAsGcr && testedApp == "BAP",
+		SensitiveTTL:    true,
+		TimeValidations: true,
+		HeaderValidaton: true,
+	}, usecase
 }
